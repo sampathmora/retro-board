@@ -2,6 +2,8 @@
 
 import { Pause, Play, RotateCcw, Timer as TimerIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useRetro } from "@/context/retro-context";
+import { hydrateTimer } from "@/lib/storage";
 
 const PRESETS = [5, 10, 15];
 
@@ -12,10 +14,9 @@ function formatTime(totalSeconds: number): string {
 }
 
 export function RetroTimer() {
-  const [preset, setPreset] = useState(5);
+  const { state, setTimer } = useRetro();
+  const timer = state.timer;
   const [customMinutes, setCustomMinutes] = useState("7");
-  const [remaining, setRemaining] = useState(5 * 60);
-  const [running, setRunning] = useState(false);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -27,28 +28,28 @@ export function RetroTimer() {
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
-  const duration = useMemo(() => preset * 60, [preset]);
-  const finished = remaining === 0;
-
   useEffect(() => {
-    if (!running) return;
+    if (!timer.running) return;
     const id = window.setInterval(() => {
-      setRemaining((value) => {
-        if (value <= 1) {
-          setRunning(false);
-          return 0;
-        }
-        return value - 1;
-      });
-    }, 1000);
+      const next = hydrateTimer(timer);
+      if (next.remainingSeconds !== timer.remainingSeconds || next.running !== timer.running) {
+        setTimer(next);
+      }
+    }, 250);
     return () => window.clearInterval(id);
-  }, [running]);
+  }, [timer, setTimer]);
+
+  const duration = useMemo(() => timer.presetMinutes * 60, [timer.presetMinutes]);
+  const finished = timer.remainingSeconds === 0;
 
   function applyMinutes(minutes: number) {
     const next = Math.max(1, Math.min(90, Math.round(minutes)));
-    setPreset(next);
-    setRemaining(next * 60);
-    setRunning(false);
+    setTimer({
+      presetMinutes: next,
+      remainingSeconds: next * 60,
+      running: false,
+      endsAt: null,
+    });
   }
 
   return (
@@ -57,23 +58,28 @@ export function RetroTimer() {
         type="button"
         data-testid="timer-toggle"
         onClick={() => setOpen((value) => !value)}
-        className={`inline-flex h-9 items-center gap-2 rounded-lg border px-2.5 text-sm font-medium transition ${
+        className={`inline-flex h-11 items-center gap-2 rounded-lg border px-2.5 text-sm font-medium transition ${
           finished
-            ? "timer-alert border-rose-400/60 bg-rose-500/10 text-rose-600 dark:text-rose-300"
+            ? "timer-alert border-rose-400/60 bg-rose-500/10 text-rose-700 dark:text-rose-300"
             : "border-[var(--border)] bg-[var(--elevated)] text-[var(--text)] hover:bg-[var(--surface)]"
         }`}
         aria-expanded={open}
-        aria-label="Retro timer"
+        aria-label={`Retro timer, ${formatTime(timer.remainingSeconds)} remaining`}
       >
         <TimerIcon className="h-4 w-4" />
+        <span className="hidden sm:inline">Timer</span>
         <span data-testid="timer-display" className="font-mono tabular-nums">
-          {formatTime(remaining)}
+          {formatTime(timer.remainingSeconds)}
         </span>
       </button>
 
       {open ? (
-        <div className="absolute right-0 z-40 mt-2 w-72 rounded-xl border border-[var(--border)] bg-[var(--elevated)] p-3 shadow-[var(--shadow)]">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
+        <div
+          role="dialog"
+          aria-label="Facilitator timer"
+          className="absolute right-0 z-40 mt-2 w-72 rounded-xl border border-[var(--border)] bg-[var(--elevated)] p-3 shadow-[var(--shadow)]"
+        >
+          <p className="mb-2 text-sm font-semibold text-[var(--text)]">
             Facilitator timer
           </p>
           <div className="mb-3 flex gap-1.5">
@@ -82,9 +88,10 @@ export function RetroTimer() {
                 key={minutes}
                 type="button"
                 data-testid={`timer-preset-${minutes}`}
+                aria-pressed={timer.presetMinutes === minutes}
                 onClick={() => applyMinutes(minutes)}
-                className={`h-8 flex-1 rounded-md text-sm font-medium ${
-                  preset === minutes
+                className={`h-11 flex-1 rounded-md text-sm font-medium ${
+                  timer.presetMinutes === minutes
                     ? "bg-blue-600 text-white"
                     : "bg-[var(--surface)] text-[var(--text)] hover:opacity-90"
                 }`}
@@ -94,19 +101,19 @@ export function RetroTimer() {
             ))}
           </div>
           <label className="mb-3 flex items-center gap-2 text-sm text-[var(--muted)]">
-            Custom
+            Custom minutes
             <input
               type="number"
               min={1}
               max={90}
               value={customMinutes}
               onChange={(event) => setCustomMinutes(event.target.value)}
-              className="h-8 w-16 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-[var(--text)]"
+              className="h-11 w-16 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-[var(--text)]"
             />
             <button
               type="button"
               onClick={() => applyMinutes(Number(customMinutes) || 1)}
-              className="h-8 rounded-md bg-[var(--surface)] px-2 text-sm text-[var(--text)]"
+              className="h-11 rounded-md bg-[var(--surface)] px-2 text-sm text-[var(--text)]"
             >
               Set
             </button>
@@ -116,30 +123,49 @@ export function RetroTimer() {
               type="button"
               data-testid="timer-start"
               onClick={() => {
-                if (remaining === 0) setRemaining(duration);
-                setRunning((value) => !value);
+                const remaining =
+                  timer.remainingSeconds === 0 ? duration : timer.remainingSeconds;
+                if (timer.running) {
+                  setTimer({
+                    ...timer,
+                    remainingSeconds: remaining,
+                    running: false,
+                    endsAt: null,
+                  });
+                  return;
+                }
+                setTimer({
+                  ...timer,
+                  remainingSeconds: remaining,
+                  running: true,
+                  endsAt: Date.now() + remaining * 1000,
+                });
               }}
-              className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 text-sm font-medium text-white hover:bg-blue-500"
+              className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 text-sm font-medium text-white hover:bg-blue-500"
             >
-              {running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-              {running ? "Pause" : "Start"}
+              {timer.running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              {timer.running ? "Pause" : "Start"}
             </button>
             <button
               type="button"
               data-testid="timer-reset"
               onClick={() => {
-                setRunning(false);
-                setRemaining(duration);
+                setTimer({
+                  presetMinutes: timer.presetMinutes,
+                  remainingSeconds: duration,
+                  running: false,
+                  endsAt: null,
+                });
               }}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-sm"
+              className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-sm"
             >
               <RotateCcw className="h-4 w-4" />
               Reset
             </button>
           </div>
           {finished ? (
-            <p className="mt-2 text-sm font-medium text-rose-600 dark:text-rose-300">
-              Time is up — wrap the current topic.
+            <p className="mt-2 text-sm font-medium text-rose-700 dark:text-rose-300">
+              Time is up. Wrap the current topic.
             </p>
           ) : null}
         </div>

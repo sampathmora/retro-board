@@ -47,16 +47,34 @@ export type Board = {
   updatedAt: number;
 };
 
+export type TimerPersisted = {
+  presetMinutes: number;
+  remainingSeconds: number;
+  running: boolean;
+  endsAt: number | null;
+};
+
 export type PersistedState = {
   version: 1;
   boards: Board[];
   activeBoardId: string;
   theme: Theme;
   currentAuthor: string;
+  voteBudget: number;
+  timer: TimerPersisted;
 };
 
 export type LabelMeta = {
   id: LabelId;
   name: string;
   className: string;
+};
+
+export const DEFAULT_VOTE_BUDGET = 5;
+
+export const DEFAULT_TIMER: TimerPersisted = {
+  presetMinutes: 5,
+  remainingSeconds: 5 * 60,
+  running: false,
+  endsAt: null,
 };
