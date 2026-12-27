@@ -3,7 +3,7 @@ import { COLUMN_ACCENTS } from "./templates";
 import type { Board, Card, Column, LabelId } from "./types";
 
 function touch(board: Board): Board {
-  return { ...board, updatedAt: Date.now(), isSample: false };
+  return { ...board, updatedAt: Date.now() };
 }
 
 export function findColumnByCardId(
@@ -13,6 +13,17 @@ export function findColumnByCardId(
   return board.columns.find((column) =>
     column.cards.some((card) => card.id === cardId),
   );
+}
+
+export function countVotesUsed(board: Board): number {
+  return board.columns.reduce(
+    (sum, column) => sum + column.cards.filter((card) => card.voted).length,
+    0,
+  );
+}
+
+export function votesRemaining(board: Board, voteBudget: number): number {
+  return Math.max(0, voteBudget - countVotesUsed(board));
 }
 
 export function addColumn(board: Board, title: string): Board {
@@ -68,15 +79,6 @@ export function reorderColumns(
   const [moved] = columns.splice(fromIndex, 1);
   columns.splice(toIndex, 0, moved);
   return touch({ ...board, columns });
-}
-
-export function moveColumnBy(
-  board: Board,
-  columnId: string,
-  delta: number,
-): Board {
-  const fromIndex = board.columns.findIndex((column) => column.id === columnId);
-  return reorderColumns(board, fromIndex, fromIndex + delta);
 }
 
 export function toggleColumnSort(board: Board, columnId: string): Board {
@@ -147,20 +149,39 @@ export function deleteCard(board: Board, cardId: string): Board {
   });
 }
 
-export function voteCard(board: Board, cardId: string): Board {
-  return touch({
-    ...board,
-    columns: board.columns.map((column) => ({
-      ...column,
-      cards: column.cards.map((card) => {
-        if (card.id !== cardId) return card;
-        if (card.voted) {
-          return { ...card, voted: false, votes: Math.max(0, card.votes - 1) };
-        }
-        return { ...card, voted: true, votes: card.votes + 1 };
-      }),
-    })),
-  });
+export function voteCard(
+  board: Board,
+  cardId: string,
+  voteBudget: number,
+): { board: Board; blocked: boolean } {
+  const column = findColumnByCardId(board, cardId);
+  const card = column?.cards.find((item) => item.id === cardId);
+  if (!card) return { board, blocked: false };
+
+  if (!card.voted && countVotesUsed(board) >= voteBudget) {
+    return { board, blocked: true };
+  }
+
+  return {
+    blocked: false,
+    board: touch({
+      ...board,
+      columns: board.columns.map((item) => ({
+        ...item,
+        cards: item.cards.map((entry) => {
+          if (entry.id !== cardId) return entry;
+          if (entry.voted) {
+            return {
+              ...entry,
+              voted: false,
+              votes: Math.max(0, entry.votes - 1),
+            };
+          }
+          return { ...entry, voted: true, votes: entry.votes + 1 };
+        }),
+      })),
+    }),
+  };
 }
 
 export function moveCard(
@@ -192,36 +213,6 @@ export function moveCard(
   return touch({ ...board, columns });
 }
 
-export function moveCardBy(
-  board: Board,
-  cardId: string,
-  direction: "up" | "down" | "left" | "right",
-): Board {
-  const fromColumn = findColumnByCardId(board, cardId);
-  if (!fromColumn) return board;
-  const fromIndex = fromColumn.cards.findIndex((card) => card.id === cardId);
-  const columnIndex = board.columns.findIndex(
-    (column) => column.id === fromColumn.id,
-  );
-
-  if (direction === "up") {
-    return moveCard(board, cardId, fromColumn.id, Math.max(0, fromIndex - 1));
-  }
-  if (direction === "down") {
-    return moveCard(
-      board,
-      cardId,
-      fromColumn.id,
-      Math.min(fromColumn.cards.length - 1, fromIndex + 1),
-    );
-  }
-
-  const targetIndex = direction === "left" ? columnIndex - 1 : columnIndex + 1;
-  const target = board.columns[targetIndex];
-  if (!target) return board;
-  return moveCard(board, cardId, target.id, target.cards.length);
-}
-
 export function cardMatches(
   card: Card,
   query: string,
@@ -246,7 +237,25 @@ export function visibleCards(
     cardMatches(card, query, label),
   );
   if (column.sortByVotes || boardSortByVotes) {
-    return [...filtered].sort((a, b) => b.votes - a.votes || b.createdAt - a.createdAt);
+    return [...filtered].sort(
+      (a, b) => b.votes - a.votes || b.createdAt - a.createdAt,
+    );
   }
   return filtered;
+}
+
+export function boardHasCards(board: Board): boolean {
+  return board.columns.some((column) => column.cards.length > 0);
+}
+
+export function boardVisibleCount(
+  board: Board,
+  query: string,
+  label: LabelId | null,
+): number {
+  return board.columns.reduce(
+    (sum, column) =>
+      sum + visibleCards(column, query, label, false).length,
+    0,
+  );
 }

@@ -2,33 +2,28 @@
 
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
-  Check,
-  ThumbsUp,
-} from "lucide-react";
-import type { ReactNode } from "react";
+import { Check, GripVertical, ThumbsUp } from "lucide-react";
 import { useRetro } from "@/context/retro-context";
+import { HIDDEN_META, HIDDEN_NOTE } from "@/lib/blur";
 import { getLabel } from "@/lib/labels";
 import type { Card } from "@/lib/types";
 
 export function RetroCard({
   card,
   columnId,
-  blurred,
+  hidden,
   onOpen,
   dragDisabled,
+  showDone,
 }: {
   card: Card;
   columnId: string;
-  blurred: boolean;
+  hidden: boolean;
   onOpen: () => void;
   dragDisabled: boolean;
+  showDone: boolean;
 }) {
-  const { voteCard, moveCardBy } = useRetro();
+  const { voteCard, votesLeft } = useRetro();
   const {
     attributes,
     listeners,
@@ -47,44 +42,72 @@ export function RetroCard({
     transition,
   };
 
+  const voteDisabled = !card.voted && votesLeft <= 0;
+
   return (
     <article
       ref={setNodeRef}
       style={style}
       data-testid={`card-${card.id}`}
-      data-card-text={card.text}
-      className={`group rounded-xl border border-[var(--border)] bg-[var(--elevated)] p-3 shadow-[var(--shadow)] transition hover:-translate-y-0.5 hover:shadow-[var(--shadow-hover)] ${
+      data-card-text={hidden ? HIDDEN_NOTE : card.text}
+      className={`rounded-xl border border-[var(--border)] bg-[var(--elevated)] p-3 shadow-[var(--shadow)] ${
         isDragging ? "opacity-40" : ""
-      } ${card.done ? "opacity-75" : ""}`}
+      } ${card.done && showDone ? "opacity-80" : ""} ${
+        dragDisabled ? "" : "cursor-grab active:cursor-grabbing"
+      }`}
+      {...(dragDisabled ? {} : listeners)}
     >
-      <div
-        {...attributes}
-        {...listeners}
-        className={dragDisabled ? "" : "cursor-grab active:cursor-grabbing"}
-      >
+      <div className="flex items-start gap-1.5">
+        <button
+          type="button"
+          className={`mt-0.5 inline-flex h-11 w-8 shrink-0 items-center justify-center rounded-md text-[var(--muted)] ${
+            dragDisabled ? "opacity-40" : "cursor-grab active:cursor-grabbing"
+          }`}
+          aria-label={
+            hidden
+              ? "Drag or use keyboard to reorder hidden card"
+              : `Drag or use keyboard to reorder card: ${card.text}`
+          }
+          disabled={dragDisabled}
+          {...attributes}
+          {...listeners}
+        >
+          <GripVertical className="h-4 w-4" />
+        </button>
         <button
           type="button"
           onClick={onOpen}
-          className="w-full text-left"
+          className="min-w-0 flex-1 py-1 text-left"
         >
-          <p
-            className={`text-sm leading-5 ${blurred ? "card-blurred" : ""} ${
-              card.done ? "line-through" : ""
-            }`}
-          >
-            {card.text}
-          </p>
+          {hidden ? (
+            <p className="card-blurred text-sm leading-5" aria-hidden="true">
+              {HIDDEN_NOTE}
+            </p>
+          ) : (
+            <p
+              className={`text-sm leading-5 ${
+                card.done && showDone ? "line-through" : ""
+              }`}
+            >
+              {card.text}
+            </p>
+          )}
+          {hidden ? (
+            <span className="sr-only">
+              Hidden note from another author. Reveal the board to read it.
+            </span>
+          ) : null}
         </button>
       </div>
 
-      {card.labels.length > 0 ? (
-        <div className="mt-2 flex flex-wrap gap-1">
+      {!hidden && card.labels.length > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-1 pl-9">
           {card.labels.map((id) => {
             const label = getLabel(id);
             return (
               <span
                 key={id}
-                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${label.className}`}
+                className={`rounded-full px-2 py-0.5 text-xs font-medium ring-1 ${label.className}`}
               >
                 {label.name}
               </span>
@@ -93,97 +116,59 @@ export function RetroCard({
         </div>
       ) : null}
 
-      <div className="mt-2.5 flex items-center justify-between gap-2">
-        <div className="min-w-0 text-xs text-[var(--muted)]">
-          <span className="truncate">{card.author || "Anonymous"}</span>
-          {card.assignee ? (
-            <span className="ml-1.5 inline-flex items-center gap-1">
-              · {card.assignee}
-              {card.done ? <Check className="h-3 w-3 text-emerald-500" /> : null}
-            </span>
-          ) : null}
+      <div className="mt-2.5 flex items-center justify-between gap-2 pl-9">
+        <div className="min-w-0 text-sm text-[var(--muted)]">
+          {hidden ? (
+            <span aria-hidden="true">{HIDDEN_META}</span>
+          ) : (
+            <>
+              <span className="truncate">{card.author || "Anonymous"}</span>
+              {card.assignee ? (
+                <span className="ml-1.5 inline-flex items-center gap-1">
+                  · {card.assignee}
+                  {card.done && showDone ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : null}
+                </span>
+              ) : null}
+            </>
+          )}
         </div>
         <button
           type="button"
           data-testid={`vote-${card.id}`}
+          disabled={voteDisabled || hidden}
+          onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation();
             voteCard(card.id);
           }}
-          className={`inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs font-medium ${
+          className={`inline-flex h-11 items-center gap-1 rounded-md px-2 text-sm font-medium disabled:opacity-40 ${
             card.voted
               ? "bg-blue-600 text-white"
               : "bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--text)]"
           }`}
-          aria-label={`Vote for card, ${card.votes} votes`}
+          aria-pressed={card.voted}
+          aria-label={
+            hidden
+              ? "Votes hidden while blur mode is on"
+              : `Vote for card, ${card.votes} votes`
+          }
         >
           <ThumbsUp className="h-3.5 w-3.5" />
-          <span data-testid={`vote-count-${card.id}`}>{card.votes}</span>
+          <span data-testid={`vote-count-${card.id}`}>
+            {hidden ? "–" : card.votes}
+          </span>
         </button>
-      </div>
-
-      <div className="mt-2 flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-        <MoveButton
-          label="Move card left"
-          testId={`move-left-${card.id}`}
-          onClick={() => moveCardBy(card.id, "left")}
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-        </MoveButton>
-        <MoveButton
-          label="Move card up"
-          testId={`move-up-${card.id}`}
-          onClick={() => moveCardBy(card.id, "up")}
-        >
-          <ArrowUp className="h-3.5 w-3.5" />
-        </MoveButton>
-        <MoveButton
-          label="Move card down"
-          testId={`move-down-${card.id}`}
-          onClick={() => moveCardBy(card.id, "down")}
-        >
-          <ArrowDown className="h-3.5 w-3.5" />
-        </MoveButton>
-        <MoveButton
-          label="Move card right"
-          testId={`move-right-${card.id}`}
-          onClick={() => moveCardBy(card.id, "right")}
-        >
-          <ArrowRight className="h-3.5 w-3.5" />
-        </MoveButton>
       </div>
     </article>
   );
 }
 
-function MoveButton({
-  label,
-  testId,
-  onClick,
-  children,
-}: {
-  label: string;
-  testId: string;
-  onClick: () => void;
-  children: ReactNode;
-}) {
+export function CardPreview({ card, hidden }: { card: Card; hidden?: boolean }) {
   return (
-    <button
-      type="button"
-      aria-label={label}
-      data-testid={testId}
-      onClick={onClick}
-      className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--text)]"
-    >
-      {children}
-    </button>
-  );
-}
-
-export function CardPreview({ card }: { card: Card }) {
-  return (
-    <div className="w-[276px] rounded-xl border border-[var(--border)] bg-[var(--elevated)] p-3 shadow-[var(--shadow-hover)]">
-      <p className="text-sm leading-5">{card.text}</p>
+    <div className="w-[260px] rounded-xl border border-[var(--border)] bg-[var(--elevated)] p-3 shadow-[var(--shadow-hover)]">
+      <p className="text-sm leading-5">{hidden ? HIDDEN_NOTE : card.text}</p>
     </div>
   );
 }

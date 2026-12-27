@@ -1,12 +1,15 @@
 import { isLabelId } from "./labels";
 import { createSampleBoard } from "./sample";
-import type {
-  Board,
-  Card,
-  Column,
-  PersistedState,
-  TemplateId,
-  Theme,
+import {
+  DEFAULT_TIMER,
+  DEFAULT_VOTE_BUDGET,
+  type Board,
+  type Card,
+  type Column,
+  type PersistedState,
+  type TemplateId,
+  type Theme,
+  type TimerPersisted,
 } from "./types";
 
 export const STORAGE_KEY = "sprint-retro-board-v1";
@@ -81,6 +84,36 @@ function parseBoard(value: unknown): Board | null {
   };
 }
 
+function parseTimer(value: unknown): TimerPersisted {
+  if (!value || typeof value !== "object") return { ...DEFAULT_TIMER };
+  const timer = value as Partial<TimerPersisted>;
+  const presetMinutes =
+    typeof timer.presetMinutes === "number" && timer.presetMinutes >= 1
+      ? Math.min(90, Math.round(timer.presetMinutes))
+      : DEFAULT_TIMER.presetMinutes;
+  const remainingSeconds =
+    typeof timer.remainingSeconds === "number" && timer.remainingSeconds >= 0
+      ? Math.round(timer.remainingSeconds)
+      : presetMinutes * 60;
+  const running = Boolean(timer.running);
+  const endsAt =
+    typeof timer.endsAt === "number" && Number.isFinite(timer.endsAt)
+      ? timer.endsAt
+      : null;
+  return { presetMinutes, remainingSeconds, running, endsAt };
+}
+
+export function hydrateTimer(timer: TimerPersisted, now = Date.now()): TimerPersisted {
+  if (!timer.running || timer.endsAt == null) {
+    return { ...timer, running: false, endsAt: null };
+  }
+  const remainingSeconds = Math.max(0, Math.ceil((timer.endsAt - now) / 1000));
+  if (remainingSeconds === 0) {
+    return { ...timer, remainingSeconds: 0, running: false, endsAt: null };
+  }
+  return { ...timer, remainingSeconds };
+}
+
 export function parsePersistedState(value: unknown): PersistedState | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Partial<PersistedState> & { boards?: unknown };
@@ -93,6 +126,10 @@ export function parsePersistedState(value: unknown): PersistedState | null {
     boards.some((board) => board.id === raw.activeBoardId)
       ? raw.activeBoardId
       : boards[0].id;
+  const voteBudget =
+    typeof raw.voteBudget === "number" && raw.voteBudget >= 1
+      ? Math.min(20, Math.round(raw.voteBudget))
+      : DEFAULT_VOTE_BUDGET;
   return {
     version: 1,
     boards,
@@ -102,6 +139,8 @@ export function parsePersistedState(value: unknown): PersistedState | null {
       typeof raw.currentAuthor === "string" && raw.currentAuthor.trim()
         ? raw.currentAuthor
         : "You",
+    voteBudget,
+    timer: hydrateTimer(parseTimer(raw.timer)),
   };
 }
 
@@ -113,6 +152,8 @@ export function createInitialState(): PersistedState {
     activeBoardId: sample.id,
     theme: "light",
     currentAuthor: "You",
+    voteBudget: DEFAULT_VOTE_BUDGET,
+    timer: { ...DEFAULT_TIMER },
   };
 }
 
@@ -132,13 +173,57 @@ export function saveState(state: PersistedState): void {
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 }
 
-export function parseImportedBoards(value: unknown): Board[] | null {
+export type ImportResult =
+  | { ok: true; boards: Board[] }
+  | { ok: false; error: string };
+
+export function parseImportedBoards(value: unknown): ImportResult {
+  if (typeof value === "string") {
+    return {
+      ok: false,
+      error:
+        "This file is text, not a board backup. Choose a JSON file exported from Retro Board.",
+    };
+  }
   if (Array.isArray(value)) {
     const boards = value
       .map(parseBoard)
       .filter((board): board is Board => board !== null);
-    return boards.length > 0 ? boards : null;
+    if (boards.length === 0) {
+      return {
+        ok: false,
+        error:
+          "This JSON list has no usable boards. Each board needs a name and at least one column.",
+      };
+    }
+    return { ok: true, boards };
+  }
+  if (!value || typeof value !== "object") {
+    return {
+      ok: false,
+      error:
+        "This file is not a Retro Board backup. Export JSON from this app, then import that file.",
+    };
   }
   const parsed = parsePersistedState(value);
-  return parsed?.boards ?? null;
+  if (!parsed) {
+    return {
+      ok: false,
+      error:
+        "This JSON is missing boards with columns. Use a backup exported from Retro Board.",
+    };
+  }
+  return { ok: true, boards: parsed.boards };
+}
+
+export function parseImportText(raw: string): ImportResult {
+  try {
+    return parseImportedBoards(JSON.parse(raw));
+  } catch {
+    return {
+      ok: false,
+      error:
+        "This file is not valid JSON. Download a JSON backup from Export, then import that file.",
+    };
+  }
 }

@@ -5,10 +5,10 @@ A Trello-style sprint retrospective board built with Next.js, TypeScript, and Ta
 ## Features
 
 - Multiple boards and templates: Classic Retro, Start / Stop / Continue, 4Ls, and Mad / Sad / Glad
-- Sample Sprint 42 board on first visit, plus New Blank Board and Clear Sample Data
-- Drag-and-drop cards and columns, with move buttons for keyboard and mobile
-- Card details: author, labels, assignee, done checkbox, votes
-- Facilitator tools: blur / brainstorm mode, countdown timer, search, and label filters
+- Sample Sprint 42 board on first visit, plus New Classic board and Clear Sample Data
+- Drag-and-drop cards and columns, including keyboard drag-and-drop
+- Card details: author, labels, assignee, votes, and a Done checkbox on action items
+- Facilitator tools: blur mode that hides other authors’ notes, countdown timer, search, label filters, and a vote budget
 - Markdown summary and JSON backup export / import
 - Light and dark themes
 
@@ -31,4 +31,4 @@ npm start
 
 ## Persistence
 
-Board data lives in `localStorage` under `sprint-retro-board-v1`. Export JSON if you want to archive a retro or share it with someone else.
+Board data lives in `localStorage` under `sprint-retro-board-v1`. Nothing is uploaded to a server. Export JSON if you want to archive a retro or share it with someone else.

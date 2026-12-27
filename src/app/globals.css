@@ -5,15 +5,15 @@
 :root {
   --bg: #e7edf5;
   --bg-accent: #d9e4f2;
-  --surface: #f4f6f9;
+  --surface: #eef2f6;
   --elevated: #ffffff;
   --text: #0f172a;
-  --muted: #64748b;
-  --border: rgba(15, 23, 42, 0.08);
-  --ring: rgba(37, 99, 235, 0.35);
-  --shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 10px 28px rgba(15, 23, 42, 0.06);
-  --shadow-hover: 0 8px 24px rgba(15, 23, 42, 0.12);
-  --danger: #e11d48;
+  --muted: #3f4c5e;
+  --border: rgba(15, 23, 42, 0.14);
+  --ring: #1d4ed8;
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 10px 28px rgba(15, 23, 42, 0.08);
+  --shadow-hover: 0 8px 24px rgba(15, 23, 42, 0.14);
+  --danger: #be123c;
 }
 
 .dark {
@@ -22,9 +22,9 @@
   --surface: #141821;
   --elevated: #1b2130;
   --text: #e8eef8;
-  --muted: #94a3b8;
-  --border: rgba(255, 255, 255, 0.08);
-  --ring: rgba(96, 165, 250, 0.4);
+  --muted: #c5d0de;
+  --border: rgba(255, 255, 255, 0.14);
+  --ring: #93c5fd;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 16px 40px rgba(0, 0, 0, 0.28);
   --shadow-hover: 0 12px 32px rgba(0, 0, 0, 0.4);
   --danger: #fb7185;
@@ -63,9 +63,36 @@ select {
   font: inherit;
 }
 
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
 :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.focus\:not-sr-only:focus {
+  position: absolute;
+  width: auto;
+  height: auto;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+  white-space: normal;
 }
 
 .board-scroll {
@@ -104,5 +131,11 @@ select {
 @media (prefers-reduced-motion: reduce) {
   .timer-alert {
     animation: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .board-scroll {
+    overflow-x: hidden;
   }
 }

@@ -7,6 +7,7 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
   type ReactNode,
 } from "react";
 import {
@@ -15,19 +16,18 @@ import {
   deleteCard,
   deleteColumn,
   moveCard,
-  moveCardBy,
-  moveColumnBy,
   renameColumn,
   reorderColumns,
   toggleColumnSort,
   updateCard,
   voteCard,
+  votesRemaining,
 } from "@/lib/board-ops";
 import { createSampleBoard } from "@/lib/sample";
 import {
   createInitialState,
   loadState,
-  parseImportedBoards,
+  parseImportText,
   saveState,
 } from "@/lib/storage";
 import { createBoard } from "@/lib/templates";
@@ -38,7 +38,13 @@ import type {
   PersistedState,
   TemplateId,
   Theme,
+  TimerPersisted,
 } from "@/lib/types";
+
+type ToastState = {
+  message: string;
+  undo: boolean;
+} | null;
 
 type UiState = {
   hydrated: boolean;
@@ -46,13 +52,15 @@ type UiState = {
   searchQuery: string;
   filterLabel: LabelId | null;
   boardSortByVotes: boolean;
-  toast: string | null;
+  toast: ToastState;
+  canUndo: boolean;
 };
 
 type State = PersistedState & UiState;
 
 type Action =
   | { type: "hydrate"; payload: PersistedState }
+  | { type: "restore"; payload: PersistedState }
   | { type: "set-theme"; theme: Theme }
   | { type: "set-author"; author: string }
   | { type: "set-active-board"; boardId: string }
@@ -60,14 +68,16 @@ type Action =
   | { type: "rename-board"; boardId: string; name: string }
   | { type: "delete-board"; boardId: string }
   | { type: "clear-sample" }
-  | { type: "new-blank-board" }
+  | { type: "new-classic-board" }
   | { type: "update-board"; updater: (board: Board) => Board }
   | { type: "set-blur"; value: boolean }
   | { type: "set-search"; query: string }
   | { type: "set-filter-label"; label: LabelId | null }
   | { type: "set-board-sort"; value: boolean }
   | { type: "import-boards"; boards: Board[] }
-  | { type: "toast"; message: string | null };
+  | { type: "set-timer"; timer: TimerPersisted }
+  | { type: "toast"; toast: ToastState }
+  | { type: "set-can-undo"; value: boolean };
 
 const initialUi: UiState = {
   hydrated: false,
@@ -76,7 +86,20 @@ const initialUi: UiState = {
   filterLabel: null,
   boardSortByVotes: false,
   toast: null,
+  canUndo: false,
 };
+
+function snapshot(state: State): PersistedState {
+  return {
+    version: 1,
+    boards: state.boards,
+    activeBoardId: state.activeBoardId,
+    theme: state.theme,
+    currentAuthor: state.currentAuthor,
+    voteBudget: state.voteBudget,
+    timer: state.timer,
+  };
+}
 
 function updateActiveBoard(state: State, updater: (board: Board) => Board): State {
   return {
@@ -91,6 +114,8 @@ function reducer(state: State, action: Action): State {
   switch (action.type) {
     case "hydrate":
       return { ...state, ...action.payload, hydrated: true };
+    case "restore":
+      return { ...state, ...action.payload, canUndo: false };
     case "set-theme":
       return { ...state, theme: action.theme };
     case "set-author":
@@ -115,7 +140,7 @@ function reducer(state: State, action: Action): State {
         ...state,
         boards: state.boards.map((board) =>
           board.id === action.boardId
-            ? { ...board, name, isSample: false, updatedAt: Date.now() }
+            ? { ...board, name, updatedAt: Date.now() }
             : board,
         ),
       };
@@ -149,7 +174,7 @@ function reducer(state: State, action: Action): State {
           : remaining[0].id,
       };
     }
-    case "new-blank-board": {
+    case "new-classic-board": {
       const board = createBoard({
         name: "Untitled Retro",
         templateId: "classic",
@@ -176,8 +201,12 @@ function reducer(state: State, action: Action): State {
         boards: action.boards,
         activeBoardId: action.boards[0].id,
       };
+    case "set-timer":
+      return { ...state, timer: action.timer };
     case "toast":
-      return { ...state, toast: action.message };
+      return { ...state, toast: action.toast };
+    case "set-can-undo":
+      return { ...state, canUndo: action.value };
     default:
       return state;
   }
@@ -186,6 +215,7 @@ function reducer(state: State, action: Action): State {
 type RetroContextValue = {
   state: State;
   board: Board;
+  votesLeft: number;
   hydrate: () => void;
   setTheme: (theme: Theme) => void;
   setAuthor: (author: string) => void;
@@ -194,12 +224,11 @@ type RetroContextValue = {
   renameBoard: (boardId: string, name: string) => void;
   deleteBoard: (boardId: string) => void;
   clearSample: () => void;
-  newBlankBoard: () => void;
+  newClassicBoard: () => void;
   addColumn: (title: string) => void;
   renameColumn: (columnId: string, title: string) => void;
   deleteColumn: (columnId: string) => void;
   reorderColumns: (fromIndex: number, toIndex: number) => void;
-  moveColumn: (columnId: string, delta: number) => void;
   toggleColumnSort: (columnId: string) => void;
   addCard: (columnId: string, text: string) => void;
   updateCard: (
@@ -209,17 +238,15 @@ type RetroContextValue = {
   deleteCard: (cardId: string) => void;
   voteCard: (cardId: string) => void;
   moveCard: (cardId: string, toColumnId: string, toIndex: number) => void;
-  moveCardBy: (
-    cardId: string,
-    direction: "up" | "down" | "left" | "right",
-  ) => void;
   setBlurMode: (value: boolean) => void;
   setSearchQuery: (query: string) => void;
   setFilterLabel: (label: LabelId | null) => void;
   setBoardSortByVotes: (value: boolean) => void;
-  importJson: (raw: string) => boolean;
+  setTimer: (timer: TimerPersisted) => void;
+  importJson: (raw: string) => { ok: true } | { ok: false; error: string };
   exportJson: () => string;
   showToast: (message: string) => void;
+  undoLast: () => void;
 };
 
 const RetroContext = createContext<RetroContextValue | null>(null);
@@ -229,6 +256,7 @@ export function RetroProvider({ children }: { children: ReactNode }) {
     ...createInitialState(),
     ...initialUi,
   });
+  const undoRef = useRef<PersistedState | null>(null);
 
   const hydrate = useCallback(() => {
     dispatch({ type: "hydrate", payload: loadState() });
@@ -240,20 +268,8 @@ export function RetroProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!state.hydrated) return;
-    saveState({
-      version: 1,
-      boards: state.boards,
-      activeBoardId: state.activeBoardId,
-      theme: state.theme,
-      currentAuthor: state.currentAuthor,
-    });
-  }, [
-    state.hydrated,
-    state.boards,
-    state.activeBoardId,
-    state.theme,
-    state.currentAuthor,
-  ]);
+    saveState(snapshot(state));
+  }, [state]);
 
   useEffect(() => {
     if (!state.hydrated) return;
@@ -264,20 +280,32 @@ export function RetroProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!state.toast) return;
     const timer = window.setTimeout(() => {
-      dispatch({ type: "toast", message: null });
-    }, 2400);
+      dispatch({ type: "toast", toast: null });
+    }, state.toast.undo ? 6000 : 2800);
     return () => window.clearTimeout(timer);
   }, [state.toast]);
+
+  const rememberUndo = useCallback(() => {
+    undoRef.current = snapshot(state);
+    dispatch({ type: "set-can-undo", value: true });
+  }, [state]);
+
+  const showUndoToast = useCallback((message: string) => {
+    dispatch({ type: "toast", toast: { message, undo: true } });
+  }, []);
 
   const board =
     state.boards.find((item) => item.id === state.activeBoardId) ??
     state.boards[0] ??
     createSampleBoard();
 
+  const votesLeft = votesRemaining(board, state.voteBudget);
+
   const value = useMemo<RetroContextValue>(
     () => ({
       state,
       board,
+      votesLeft,
       hydrate,
       setTheme: (theme) => dispatch({ type: "set-theme", theme }),
       setAuthor: (author) => dispatch({ type: "set-author", author }),
@@ -286,9 +314,17 @@ export function RetroProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "create-board", name, templateId }),
       renameBoard: (boardId, name) =>
         dispatch({ type: "rename-board", boardId, name }),
-      deleteBoard: (boardId) => dispatch({ type: "delete-board", boardId }),
-      clearSample: () => dispatch({ type: "clear-sample" }),
-      newBlankBoard: () => dispatch({ type: "new-blank-board" }),
+      deleteBoard: (boardId) => {
+        rememberUndo();
+        dispatch({ type: "delete-board", boardId });
+        showUndoToast("Board deleted");
+      },
+      clearSample: () => {
+        rememberUndo();
+        dispatch({ type: "clear-sample" });
+        showUndoToast("Sample data cleared");
+      },
+      newClassicBoard: () => dispatch({ type: "new-classic-board" }),
       addColumn: (title) =>
         dispatch({
           type: "update-board",
@@ -309,11 +345,6 @@ export function RetroProvider({ children }: { children: ReactNode }) {
           type: "update-board",
           updater: (current) => reorderColumns(current, fromIndex, toIndex),
         }),
-      moveColumn: (columnId, delta) =>
-        dispatch({
-          type: "update-board",
-          updater: (current) => moveColumnBy(current, columnId, delta),
-        }),
       toggleColumnSort: (columnId) =>
         dispatch({
           type: "update-board",
@@ -330,56 +361,64 @@ export function RetroProvider({ children }: { children: ReactNode }) {
           type: "update-board",
           updater: (current) => updateCard(current, cardId, patch),
         }),
-      deleteCard: (cardId) =>
+      deleteCard: (cardId) => {
+        rememberUndo();
         dispatch({
           type: "update-board",
           updater: (current) => deleteCard(current, cardId),
-        }),
-      voteCard: (cardId) =>
+        });
+        showUndoToast("Card deleted");
+      },
+      voteCard: (cardId) => {
+        const result = voteCard(board, cardId, state.voteBudget);
+        if (result.blocked) {
+          dispatch({
+            type: "toast",
+            toast: {
+              message: `No votes left. You can use ${state.voteBudget} votes on this board.`,
+              undo: false,
+            },
+          });
+          return;
+        }
         dispatch({
           type: "update-board",
-          updater: (current) => voteCard(current, cardId),
-        }),
+          updater: () => result.board,
+        });
+      },
       moveCard: (cardId, toColumnId, toIndex) =>
         dispatch({
           type: "update-board",
           updater: (current) => moveCard(current, cardId, toColumnId, toIndex),
-        }),
-      moveCardBy: (cardId, direction) =>
-        dispatch({
-          type: "update-board",
-          updater: (current) => moveCardBy(current, cardId, direction),
         }),
       setBlurMode: (value) => dispatch({ type: "set-blur", value }),
       setSearchQuery: (query) => dispatch({ type: "set-search", query }),
       setFilterLabel: (label) => dispatch({ type: "set-filter-label", label }),
       setBoardSortByVotes: (value) =>
         dispatch({ type: "set-board-sort", value }),
+      setTimer: (timer) => dispatch({ type: "set-timer", timer }),
       importJson: (raw) => {
-        try {
-          const boards = parseImportedBoards(JSON.parse(raw));
-          if (!boards) return false;
-          dispatch({ type: "import-boards", boards });
-          return true;
-        } catch {
-          return false;
-        }
+        const parsed = parseImportText(raw);
+        if (!parsed.ok) return parsed;
+        rememberUndo();
+        dispatch({ type: "import-boards", boards: parsed.boards });
+        showUndoToast("Boards imported");
+        return { ok: true };
       },
-      exportJson: () =>
-        JSON.stringify(
-          {
-            version: 1,
-            boards: state.boards,
-            activeBoardId: state.activeBoardId,
-            theme: state.theme,
-            currentAuthor: state.currentAuthor,
-          },
-          null,
-          2,
-        ),
-      showToast: (message) => dispatch({ type: "toast", message }),
+      exportJson: () => JSON.stringify(snapshot(state), null, 2),
+      showToast: (message) =>
+        dispatch({ type: "toast", toast: { message, undo: false } }),
+      undoLast: () => {
+        if (!undoRef.current) return;
+        dispatch({ type: "restore", payload: undoRef.current });
+        undoRef.current = null;
+        dispatch({
+          type: "toast",
+          toast: { message: "Restored the previous board state", undo: false },
+        });
+      },
     }),
-    [state, board, hydrate],
+    [state, board, votesLeft, hydrate, rememberUndo, showUndoToast],
   );
 
   return <RetroContext.Provider value={value}>{children}</RetroContext.Provider>;

@@ -1,9 +1,6 @@
+import { isActionColumn } from "./columns";
 import { getLabel } from "./labels";
 import type { Board, Card, Column } from "./types";
-
-function isActionColumn(column: Column): boolean {
-  return /action/i.test(column.title);
-}
 
 function formatCard(column: Column, card: Card): string[] {
   const votes =
